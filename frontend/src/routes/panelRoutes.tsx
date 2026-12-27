@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import type { ComponentType } from 'react';
 import {
+  PartitionOutlined,
   ApiOutlined,
   ClusterOutlined,
   CrownOutlined,
@@ -37,6 +38,12 @@ export interface PanelRoute {
 // page cannot go missing from one of them.
 export const PANEL_ROUTES: PanelRoute[] = [
   { path: '/', titleKey: 'menu.dashboard', icon: DashboardOutlined, component: IndexPage },
+  {
+    path: '/json-routing',
+    titleKey: 'Маршрутизация JSON',
+    icon: PartitionOutlined,
+    component: lazy(() => import('@/pages/JsonRouting')),
+  },
   { path: '/inbounds', titleKey: 'menu.inbounds', icon: ImportOutlined, component: InboundsPage },
   { path: '/clients', titleKey: 'menu.clients', icon: TeamOutlined, component: ClientsPage },
   { path: '/groups', titleKey: 'menu.groups', icon: TagsOutlined, component: GroupsPage },
