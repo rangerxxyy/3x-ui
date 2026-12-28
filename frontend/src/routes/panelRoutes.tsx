@@ -40,7 +40,7 @@ export const PANEL_ROUTES: PanelRoute[] = [
   { path: '/', titleKey: 'menu.dashboard', icon: DashboardOutlined, component: IndexPage },
   {
     path: '/json-routing',
-    titleKey: 'Маршрутизация JSON',
+    titleKey: 'JSON-подписки',
     icon: PartitionOutlined,
     component: lazy(() => import('@/pages/JsonRouting')),
   },

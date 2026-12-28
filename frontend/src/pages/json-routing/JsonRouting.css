@@ -1,0 +1,81 @@
+.json-subs-page .stats-card .ant-card-body {
+  padding: 16px 20px;
+}
+
+.json-subs-page .header-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.json-subs-page .outbound-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.json-subs-page .outbound-pills .ant-tag {
+  margin-inline-end: 0;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.json-subs-page .order-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.json-subs-page .order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  transition: border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.json-subs-page .order-row.is-disabled {
+  opacity: 0.52;
+}
+
+.json-subs-page .order-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.json-subs-page .order-row-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.json-subs-page .section-caption {
+  margin: 0 0 12px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+}
+
+.json-subs-page .member-row {
+  display: grid;
+  grid-template-columns: 1fr 140px 110px auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 640px) {
+  .json-subs-page .member-row {
+    grid-template-columns: 1fr;
+  }
+}

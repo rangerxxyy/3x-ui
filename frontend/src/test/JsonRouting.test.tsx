@@ -1,29 +1,139 @@
-import {it,expect,vi,afterEach} from 'vitest'
-import {render,screen,fireEvent,waitFor,act,cleanup} from '@testing-library/react'
-import {ThemeProvider} from '@/hooks/useTheme'
-import {RouterProvider,createMemoryRouter} from 'react-router'
-import {EditorView} from '@codemirror/view'
-import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
-import JsonRouting from '@/pages/JsonRouting'
-const {post}=vi.hoisted(()=>({post:vi.fn()}))
-vi.mock('@/utils',async(importOriginal)=>({...await importOriginal<typeof import('@/utils')>(),HttpUtil:{post}}))
-afterEach(()=>{cleanup();post.mockReset();localStorage.clear()})
-it.each(['light','dark','ultra'])('shared JSON editor in %s mode',async(mode)=>{
-localStorage.setItem('theme-mode',mode==='light'?'light':'dark')
-localStorage.setItem('isUltraDarkThemeEnabled',String(mode==='ultra'))
-const obj={revision:'1',template:'{"routing":{"rules":[]},"dns":{}}',backup:'no'}
-post.mockImplementation(async(url)=>url.endsWith('profile')?{success:true,obj,msg:'OK'}:{success:true,obj:{}})
-const router=createMemoryRouter([{path:'/',element:<JsonRouting/>}])
-const {container}=render(<QueryClientProvider client={new QueryClient()}><ThemeProvider><RouterProvider router={router}/></ThemeProvider></QueryClientProvider>)
-await waitFor(()=>expect(container.querySelector('.cm-editor')).toBeTruthy())
-expect(container.querySelector('.xray-page')?.classList.contains('is-dark')).toBe(mode!=='light')
-expect(container.querySelector('.xray-page')?.classList.contains('is-ultra')).toBe(mode==='ultra')
-const view=()=>EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
-fireEvent.click(screen.getByText('DNS'))
-expect(view().state.doc.toString()).toBe('{}')
-await act(async()=>view().dispatch({changes:{from:0,to:2,insert:'{"servers":["1.1.1.1"]}'}}))
-fireEvent.click(screen.getByText('Весь JSON'))
-expect(JSON.parse(view().state.doc.toString())).toEqual({routing:{rules:[]},dns:{servers:['1.1.1.1']}})
-fireEvent.click(screen.getByText('Проверить и сохранить'))
-await waitFor(()=>expect(post.mock.calls.some(c=>c[1]?.action==='save')).toBe(true))
-})
+import { afterEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ThemeProvider } from '@/hooks/useTheme';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { EditorView } from '@codemirror/view';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import JsonRouting from '@/pages/JsonRouting';
+
+const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock('@/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils')>()),
+  HttpUtil: { post },
+}));
+
+afterEach(() => {
+  cleanup();
+  post.mockReset();
+  localStorage.clear();
+});
+
+const MOCK_DASH = {
+  subJsonURI: 'https://example.com/sub/',
+  baseInbounds: [
+    { id: 1, tag: 'in-443-tcp', remark: '🇫🇮 Финляндия [TCP]', protocol: 'vless', port: 443, enable: true },
+    { id: 23, tag: 'n7-in-443-tcp', remark: '🇸🇪 Швеция [TCP]', protocol: 'vless', port: 443, enable: true },
+  ],
+  clients: [
+    {
+      id: 4,
+      email: 'MyIphone',
+      subId: 'abc123',
+      enable: true,
+      limitHwid: 0,
+      groupName: '',
+      comment: '',
+      customized: false,
+      config: null,
+      effectiveItems: [
+        { key: 'auto:auto-eu', type: 'auto', remarks: '🇪🇺 Автовыбор ⚡', protocol: 'balancer', enabled: true },
+        { key: 'base:🇫🇮 Финляндия [TCP]', type: 'base', remarks: '🇫🇮 Финляндия [TCP]', protocol: 'vless', enabled: true },
+        { key: 'extra:de-tcp', type: 'extra', id: 'de-tcp', remarks: '🇩🇪 Германия [TCP]', protocol: 'vless', enabled: true },
+      ],
+      customCount: 0,
+    },
+  ],
+  state: {
+    version: 1,
+    autoBalancer: {
+      id: 'auto-eu',
+      enabled: true,
+      remarks: '🇪🇺 Автовыбор ⚡',
+      members: [
+        { match: 'Финляндия [TCP]', tag: 'auto-fi1', cost: 1 },
+        { match: 'Швеция [TCP]', tag: 'auto-se', cost: 100 },
+      ],
+      fallbackTag: 'auto-se',
+      probeURL: 'https://www.gstatic.com/generate_204',
+      probeInterval: '30s',
+      maxRTT: '3s',
+    },
+    extras: [
+      {
+        id: 'de-tcp',
+        enabled: true,
+        defaultForNew: true,
+        remarks: '🇩🇪 Германия [TCP]',
+        position: 'bottom',
+        outbounds: [{ protocol: 'vless', tag: 'proxy', settings: {} }],
+      },
+    ],
+    clients: {},
+  },
+  stateRevision: 'rev-1',
+  stateBackup: 'no',
+};
+
+const MOCK_TPL = { revision: '1', template: '{"routing":{"rules":[]},"dns":{}}', backup: 'no' };
+
+it.each(['light', 'dark', 'ultra'])(
+  'JSON subscriptions dashboard & template editor in %s mode',
+  async (mode) => {
+    localStorage.setItem('theme-mode', mode === 'light' ? 'light' : 'dark');
+    localStorage.setItem('isUltraDarkThemeEnabled', String(mode === 'ultra'));
+
+    post.mockImplementation(async (url: string, body?: { action?: string }) => {
+      if (!url.endsWith('profile')) return { success: true, obj: {} };
+      if (body?.action === 'dashboard') return { success: true, obj: MOCK_DASH, msg: '' };
+      if (body?.action === 'read' || body?.action === 'save') {
+        return { success: true, obj: MOCK_TPL, msg: 'OK' };
+      }
+      if (body?.action === 'save_client') {
+        return { success: true, obj: MOCK_DASH, msg: 'Saved' };
+      }
+      return { success: true, obj: MOCK_DASH, msg: 'OK' };
+    });
+
+    const router = createMemoryRouter([{ path: '/', element: <JsonRouting /> }]);
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider>
+          <RouterProvider router={router} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('MyIphone')).toBeTruthy());
+    expect(container.querySelector('.xray-page')?.classList.contains('is-dark')).toBe(
+      mode !== 'light',
+    );
+    expect(container.querySelector('.xray-page')?.classList.contains('is-ultra')).toBe(
+      mode === 'ultra',
+    );
+
+    // Open client config drawer and save
+    fireEvent.click(screen.getByText('Настроить'));
+    await waitFor(() => expect(screen.getByText('Сохранить клиента')).toBeTruthy());
+    fireEvent.click(screen.getByText('Сохранить клиента'));
+    await waitFor(() =>
+      expect(post.mock.calls.some((c) => c[1]?.action === 'save_client')).toBe(true),
+    );
+
+    // Switch to global JSON template tab and verify CodeMirror editor
+    fireEvent.click(screen.getByText('Общий шаблон JSON'));
+    await waitFor(() => expect(container.querySelector('.cm-editor')).toBeTruthy());
+    const view = () => EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;
+    fireEvent.click(screen.getByText('DNS'));
+    expect(view().state.doc.toString()).toBe('{}');
+    await act(async () =>
+      view().dispatch({ changes: { from: 0, to: 2, insert: '{"servers":["1.1.1.1"]}' } }),
+    );
+    fireEvent.click(screen.getByText('Весь JSON'));
+    expect(JSON.parse(view().state.doc.toString())).toEqual({
+      routing: { rules: [] },
+      dns: { servers: ['1.1.1.1'] },
+    });
+    fireEvent.click(screen.getByText('Проверить и сохранить'));
+    await waitFor(() => expect(post.mock.calls.some((c) => c[1]?.action === 'save')).toBe(true));
+  },
+);
