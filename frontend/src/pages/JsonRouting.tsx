@@ -559,8 +559,9 @@ export default function JsonRouting() {
     extra: ExtraProfile,
     originalId?: string,
     assignSubIds?: string[],
+    assignMode?: 'all' | 'selected' | 'none',
   ) {
-    return mutateState({ action: 'save_extra', extra, originalId, assignSubIds });
+    return mutateState({ action: 'save_extra', extra, originalId, assignSubIds, assignMode });
   }
 
   function openEditCatalogItem(record: ExtraProfile) {
@@ -840,6 +841,7 @@ export default function JsonRouting() {
       key: 'position',
       render: (pos: string | undefined) => {
         if (pos === 'top') return <Tag>Вверху</Tag>;
+        if (pos?.startsWith('pos:')) return <Tag color="geekblue">Позиция #{pos.slice(4)}</Tag>;
         if (pos?.startsWith('after:')) return <Tag>После: {pos.slice(6)}</Tag>;
         return <Tag>Внизу</Tag>;
       },

@@ -8,6 +8,7 @@ import {
   InputNumber,
   Modal,
   Row,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -41,6 +42,7 @@ interface SingleOutboundModalProps {
     profile: ExtraProfile,
     originalId?: string,
     assignSubIds?: string[],
+    assignMode?: 'all' | 'selected' | 'none',
   ) => Promise<boolean> | boolean;
 }
 
@@ -274,8 +276,9 @@ export default function SingleOutboundModal({
   const [remarks, setRemarks] = useState('');
   const [serverDescription, setServerDescription] = useState('');
   const [enabled, setEnabled] = useState(true);
-  const [defaultForNew, setDefaultForNew] = useState(true);
+  const [assignMode, setAssignMode] = useState<'all' | 'selected' | 'none'>('all');
   const [position, setPosition] = useState('bottom');
+  const [positionNumber, setPositionNumber] = useState(2);
   const [assignSubIds, setAssignSubIds] = useState<string[]>([]);
 
   const [ob, setOb] = useState<Record<string, unknown>>(() => createRandomizedOutbound('vless'));
@@ -302,9 +305,27 @@ export default function SingleOutboundModal({
       setRemarks(initial.remarks);
       setServerDescription(initial.serverDescription || '');
       setEnabled(initial.enabled);
-      setDefaultForNew(initial.defaultForNew ?? true);
-      setPosition(initial.position || 'bottom');
-      setAssignSubIds([]);
+      const posVal = initial.position || 'bottom';
+      if (posVal.startsWith('pos:')) {
+        setPosition('custom_num');
+        setPositionNumber(Math.max(1, Number(posVal.slice(4)) || 1));
+      } else {
+        setPosition(posVal);
+        setPositionNumber(2);
+      }
+      const currentlyUsing = clients
+        .filter((c) => c.effectiveItems.some((it) => it.key === `extra:${initial.id}`))
+        .map((c) => c.subId);
+      if (initial.defaultForNew !== false) {
+        setAssignMode('all');
+        setAssignSubIds(currentlyUsing);
+      } else if (currentlyUsing.length > 0) {
+        setAssignMode('selected');
+        setAssignSubIds(currentlyUsing);
+      } else {
+        setAssignMode('none');
+        setAssignSubIds([]);
+      }
       const primary =
         initial.outbounds.find((o) => o.protocol !== 'freedom' && o.protocol !== 'blackhole') ??
         initial.outbounds[0] ??
@@ -315,9 +336,10 @@ export default function SingleOutboundModal({
       setRemarks('');
       setServerDescription('');
       setEnabled(true);
-      setDefaultForNew(true);
+      setAssignMode('selected');
       setPosition('bottom');
-      setAssignSubIds(mode === 'catalog' ? clients.map((c) => c.subId) : []);
+      setPositionNumber(2);
+      setAssignSubIds([]);
       updateOutbound(createRandomizedOutbound('vless'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -325,6 +347,7 @@ export default function SingleOutboundModal({
 
   const positionOptions = useMemo(() => {
     const opts = [
+      { value: 'custom_num', label: 'Точный номер позиции (цифрой)' },
       { value: 'top', label: 'Вверху (после Автовыбора)' },
       ...baseInbounds.map((ib) => ({
         value: `after:${ib.remark}`,
@@ -610,20 +633,27 @@ export default function SingleOutboundModal({
     const primary = structuredClone(active);
     if (!primary.tag) primary.tag = 'proxy';
 
+    const resolvedPosition =
+      position === 'custom_num' ? `pos:${Math.max(1, Math.round(positionNumber || 1))}` : position;
     const profile: ExtraProfile = {
       id: cleanId,
       enabled,
-      defaultForNew: mode === 'catalog' ? defaultForNew : undefined,
+      defaultForNew: mode === 'catalog' ? assignMode === 'all' : undefined,
       remarks: cleanRemarks,
       serverDescription: serverDescription.trim() || undefined,
-      position: mode === 'catalog' ? position : undefined,
+      position: mode === 'catalog' ? resolvedPosition : undefined,
       outbounds: [
         primary,
         { protocol: 'freedom', tag: 'direct' },
         { protocol: 'blackhole', tag: 'block' },
       ],
     };
-    const ok = await onSave(profile, initial?.id, mode === 'catalog' ? assignSubIds : undefined);
+    const ok = await onSave(
+      profile,
+      initial?.id,
+      mode === 'catalog' ? assignSubIds : undefined,
+      mode === 'catalog' ? assignMode : undefined,
+    );
     if (ok) onClose();
   }
 
@@ -725,7 +755,7 @@ export default function SingleOutboundModal({
 
         {mode === 'catalog' && (
           <Row gutter={[12, 12]} align="middle">
-            <Col xs={24} md={10}>
+            <Col xs={24} md={position === 'custom_num' ? 8 : 10}>
               <Typography.Text strong>Позиция в подписке</Typography.Text>
               <Select
                 style={{ width: '100%', marginTop: 4 }}
@@ -734,31 +764,53 @@ export default function SingleOutboundModal({
                 onChange={setPosition}
               />
             </Col>
-            <Col xs={24} md={14}>
-              <Typography.Text strong>
-                {initial ? 'Дополнительно включить для клиентов' : 'Сразу включить для клиентов'}
-              </Typography.Text>
-              <Select
-                mode="multiple"
-                allowClear
-                maxTagCount="responsive"
-                style={{ width: '100%', marginTop: 4 }}
-                placeholder="Выберите клиентов (или оставьте пустым)"
-                value={assignSubIds}
-                onChange={setAssignSubIds}
-                options={clients.map((c) => ({ label: c.email, value: c.subId }))}
-              />
+            {position === 'custom_num' && (
+              <Col xs={12} md={4}>
+                <Typography.Text strong>Номер #</Typography.Text>
+                <InputNumber
+                  min={1}
+                  max={50}
+                  style={{ width: '100%', marginTop: 4 }}
+                  value={positionNumber}
+                  onChange={(v) => setPositionNumber(Number(v || 1))}
+                />
+              </Col>
+            )}
+            <Col xs={24} md={position === 'custom_num' ? 12 : 14}>
+              <Typography.Text strong>Кому выдавать аутбаунд</Typography.Text>
+              <div style={{ marginTop: 4 }}>
+                <Segmented
+                  block
+                  value={assignMode}
+                  onChange={(v) => setAssignMode(v as 'all' | 'selected' | 'none')}
+                  options={[
+                    { label: 'Всем (и новым)', value: 'all' },
+                    { label: 'Только выбранным', value: 'selected' },
+                    { label: 'Никому (в каталог)', value: 'none' },
+                  ]}
+                />
+              </div>
             </Col>
+            {assignMode === 'selected' && (
+              <Col xs={24}>
+                <Typography.Text strong>
+                  Выберите клиентов (остальные этот аутбаунд НЕ получат)
+                </Typography.Text>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  style={{ width: '100%', marginTop: 4 }}
+                  placeholder="Выберите одного или нескольких клиентов..."
+                  value={assignSubIds}
+                  onChange={setAssignSubIds}
+                  options={clients.map((c) => ({ label: c.email, value: c.subId }))}
+                />
+              </Col>
+            )}
             <Col xs={24}>
-              <Space wrap size="large">
-                <Space>
-                  <Switch checked={enabled} onChange={setEnabled} />
-                  <span>Аутбаунд активен</span>
-                </Space>
-                <Space>
-                  <Switch checked={defaultForNew} onChange={setDefaultForNew} />
-                  <span>Автоматически выдавать новым клиентам</span>
-                </Space>
+              <Space>
+                <Switch checked={enabled} onChange={setEnabled} />
+                <span>Аутбаунд активен</span>
               </Space>
             </Col>
           </Row>

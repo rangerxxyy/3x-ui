@@ -571,6 +571,17 @@ export default function JsonClientModal({
     });
   }
 
+  function moveEntryTo(fromIdx: number, toIdx: number) {
+    setEntries((prev) => {
+      const clamped = Math.max(0, Math.min(prev.length - 1, toIdx));
+      if (clamped === fromIdx) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(fromIdx, 1);
+      copy.splice(clamped, 0, item);
+      return copy;
+    });
+  }
+
   function savePersonalLocal(profile: ExtraProfile, originalId?: string): boolean {
     const proto = profile.balancer
       ? 'balancer'
@@ -1079,6 +1090,20 @@ export default function JsonClientModal({
                             key={entry.key}
                             className={`jsub-order-row ${entry.enabled ? '' : 'is-disabled'}`}
                           >
+                            <Tooltip title="Позиция в списке (можно ввести цифру)">
+                              <InputNumber
+                                size="small"
+                                min={1}
+                                max={entries.length}
+                                value={idx + 1}
+                                style={{ width: 54, flexShrink: 0 }}
+                                onChange={(val) => {
+                                  if (typeof val === 'number' && !Number.isNaN(val)) {
+                                    moveEntryTo(idx, val - 1);
+                                  }
+                                }}
+                              />
+                            </Tooltip>
                             <Switch
                               size="small"
                               checked={entry.enabled && !entry.globalDisabled}
