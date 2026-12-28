@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -9,6 +9,7 @@ import {
   Input,
   InputNumber,
   Layout,
+  Modal,
   Popconfirm,
   Radio,
   Row,
@@ -35,15 +36,22 @@ import {
   PartitionOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SettingOutlined,
   TeamOutlined,
   ThunderboltOutlined,
   UndoOutlined,
+  UserAddOutlined,
 } from '@ant-design/icons';
 import { useTheme } from '@/hooks/useTheme';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
+import { useClients, type ClientRecord, type ExternalLink, type ExternalLinkInput } from '@/hooks/useClients';
+import { useWebSocket } from '@/hooks/useWebSocket';
 import AppSidebar from '@/layouts/AppSidebar';
 import { JsonEditor } from '@/components/form';
+import { LazyMount } from '@/components/utility';
+import ClientTrafficCell from '@/components/clients/ClientTrafficCell';
+import { ClientStatusSpeedCell } from './clients/RowCells';
 import { parseJsonObject } from '@/lib/xray/json-error';
 import { HttpUtil } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
@@ -60,7 +68,10 @@ import type {
   TemplateModel,
 } from './json-routing/types';
 import './xray/XrayPage.css';
+import './clients/ClientsPage.css';
 import './json-routing/JsonRouting.css';
+
+const ClientFormModal = lazy(() => import('./clients/ClientFormModal'));
 
 const API_URL = '/panel/json-routing/profile';
 const JSON_OPTS = {
@@ -87,19 +98,67 @@ const ITEM_TAG_COLORS: Record<string, string> = {
 
 const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 
+function formatExpiry(ms?: number): string {
+  if (!ms) return '∞';
+  if (ms < 0) return `−${Math.round(Math.abs(ms) / 86400000)} дн.`;
+  const d = new Date(ms);
+  return d.toLocaleDateString('ru-RU');
+}
+
 export default function JsonRouting() {
   const { isDark, isUltra, antdThemeConfig } = useTheme();
   const { isMobile } = useMediaQuery();
   const [messageApi, messageContextHolder] = message.useMessage();
+  const [modalApi, antModalContextHolder] = Modal.useModal();
   useEffect(() => {
     setMessageInstance(messageApi);
   }, [messageApi]);
 
+  // Live 3x-UI clients (traffic, online status, live speed, create/edit/delete/resetTraffic)
+  const clientsHook = useClients({ list: true });
+  const {
+    clients: xuiClients,
+    inbounds: xuiInbounds,
+    onlines,
+    allGroups,
+    tgBotEnable,
+    trafficDiff,
+    clientSpeed,
+    hydrate,
+    create: createClient,
+    update: updateClient,
+    remove: removeClient,
+    attach: attachInbounds,
+    detach: detachInbounds,
+    setExternalLinks,
+    setEnable: setClientEnable,
+    resetTraffic,
+    refresh: refreshXuiClients,
+    applyTrafficEvent,
+    applyClientStatsEvent,
+  } = clientsHook;
+
+  useWebSocket({
+    onTraffic: applyTrafficEvent,
+    onClientStats: applyClientStatsEvent,
+  });
+
+  const xuiByEmail = useMemo(() => {
+    const m = new Map<string, ClientRecord>();
+    for (const c of xuiClients) {
+      if (c?.email) m.set(c.email, c);
+    }
+    return m;
+  }, [xuiClients]);
+
+  const onlineSet = useMemo(() => new Set(onlines), [onlines]);
+
   const [activeTab, setActiveTab] = useState('clients');
   const [busy, setBusy] = useState(false);
+  const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'error' | 'success'; text: string }>();
 
-  // --- Dashboard (clients + catalog + autoBalancer) ---
+  // --- Dashboard (clients + catalog + autoBalancer + template in ONE request) ---
   const [dash, setDash] = useState<DashboardData>();
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'custom' | 'default'>('all');
@@ -108,6 +167,18 @@ export default function JsonRouting() {
   const [editingExtra, setEditingExtra] = useState<ExtraProfile | null>(null);
   const [previewData, setPreviewData] = useState<ClientPreviewData | null>(null);
   const [autoDraft, setAutoDraft] = useState<AutoBalancerSpec | null>(null);
+
+  // --- Native 3x-UI ClientFormModal (create / edit traffic, HWID, expiry, UUID, flow...) ---
+  const [clientFormOpen, setClientFormOpen] = useState(false);
+  const [clientFormSession, setClientFormSession] = useState<{
+    id: number;
+    mode: 'add' | 'edit';
+    client: ClientRecord | null;
+    attachedIds?: number[];
+    externalLinks?: ExternalLink[];
+    tunnelAllowedIPs?: Record<number, string>;
+  }>({ id: 0, mode: 'add', client: null });
+  const formSeq = useRef(0);
 
   // --- Global JSON Template ---
   const [savedTpl, setSavedTpl] = useState<TemplateModel>();
@@ -140,28 +211,23 @@ export default function JsonRouting() {
     setRawTpl(m.template);
   }
 
-  function applyDashboard(d: DashboardData) {
+  function applyDashboard(d: DashboardData, updateTemplate = false) {
     setDash(d);
     setAutoDraft(structuredClone(d.state.autoBalancer));
+    if (updateTemplate && d.templateModel?.template) {
+      resetTemplate(d.templateModel);
+    }
   }
 
   const loadAll = useCallback(async () => {
     setBusy(true);
     setNotice(undefined);
-    const [dRes, tRes] = await Promise.all([
-      HttpUtil.post<DashboardData>(API_URL, { action: 'dashboard' }, JSON_OPTS),
-      HttpUtil.post<TemplateModel>(API_URL, { action: 'read' }, JSON_OPTS),
-    ]);
+    const res = await HttpUtil.post<DashboardData>(API_URL, { action: 'dashboard' }, JSON_OPTS);
     setBusy(false);
-    if (dRes.success && dRes.obj) {
-      applyDashboard(dRes.obj);
-    } else if (dRes.msg) {
-      showError(dRes.msg);
-    }
-    if (tRes.success && tRes.obj?.template) {
-      resetTemplate(tRes.obj);
-    } else if (!dRes.success) {
-      showError(tRes.msg || 'Не удалось загрузить данные JSON-подписок.');
+    if (res.success && res.obj) {
+      applyDashboard(res.obj, true);
+    } else {
+      showError(res.msg || 'Не удалось загрузить данные JSON-подписок.');
     }
   }, []);
 
@@ -171,6 +237,118 @@ export default function JsonRouting() {
       void loadAll();
     }
   }, [loadAll]);
+
+  // --- Native 3x-UI ClientFormModal handlers ---
+  function openCreateClient() {
+    const id = ++formSeq.current;
+    setClientFormSession({ id, mode: 'add', client: null });
+    setClientFormOpen(true);
+  }
+
+  async function openEditXuiClient(email: string) {
+    const row = xuiByEmail.get(email);
+    const id = ++formSeq.current;
+    const full = await hydrate(email, true).catch(() => null);
+    if (id !== formSeq.current) return;
+    if (!full) {
+      messageApi.error('Не удалось загрузить параметры клиента');
+      return;
+    }
+    setClientFormSession({
+      id,
+      mode: 'edit',
+      client: row ? { ...row, ...full.client } : (full.client as ClientRecord),
+      attachedIds: [...full.inboundIds],
+      externalLinks: full.externalLinks,
+      tunnelAllowedIPs: full.tunnelAllowedIPs,
+    });
+    setClientFormOpen(true);
+  }
+
+  const handleSaveXuiClient = useCallback(
+    async (
+      payload: Record<string, unknown> | { client: Record<string, unknown>; inboundIds: number[] },
+      meta:
+        | { isEdit: false; email: string; externalLinks: ExternalLinkInput[] }
+        | {
+            isEdit: true;
+            email: string;
+            attach: number[];
+            detach: number[];
+            externalLinks: ExternalLinkInput[];
+          },
+    ) => {
+      if (!meta.isEdit) {
+        const res = await createClient(payload);
+        if (!res?.success) return res;
+        if (meta.email && meta.externalLinks.length > 0) {
+          const r = await setExternalLinks(meta.email, meta.externalLinks);
+          if (!r?.success) return r;
+        }
+        messageApi.success(`Клиент «${meta.email}» создан`);
+        await Promise.all([refreshXuiClients(), loadAll()]);
+        return res;
+      }
+      const upd = await updateClient(meta.email, payload);
+      if (!upd?.success) return upd;
+      const rawEmail = (payload as { email?: unknown }).email;
+      const emailKey =
+        typeof rawEmail === 'string' && rawEmail.trim() ? rawEmail.trim() : meta.email;
+      if (meta.attach.length > 0) {
+        const r = await attachInbounds(emailKey, meta.attach);
+        if (!r?.success) return r;
+      }
+      if (meta.detach.length > 0) {
+        const r = await detachInbounds(emailKey, meta.detach);
+        if (!r?.success) return r;
+      }
+      const extRes = await setExternalLinks(emailKey, meta.externalLinks);
+      if (!extRes?.success) return extRes;
+      messageApi.success(`Параметры клиента «${emailKey}» обновлены`);
+      await Promise.all([refreshXuiClients(), loadAll()]);
+      return upd;
+    },
+    [
+      createClient,
+      updateClient,
+      attachInbounds,
+      detachInbounds,
+      setExternalLinks,
+      refreshXuiClients,
+      loadAll,
+      messageApi,
+    ],
+  );
+
+  function handleDeleteXuiClient(email: string) {
+    modalApi.confirm({
+      title: `Удалить клиента «${email}»?`,
+      content: 'Клиент будет удалён из 3x-UI и потеряет доступ ко всем подпискам.',
+      okText: 'Удалить',
+      okType: 'danger',
+      cancelText: 'Отмена',
+      onOk: async () => {
+        const res = await removeClient(email);
+        if (res?.success) {
+          messageApi.success(`Клиент «${email}» удалён`);
+          await loadAll();
+        }
+      },
+    });
+  }
+
+  async function handleToggleEnable(email: string, next: boolean) {
+    const row = xuiByEmail.get(email);
+    if (!row) return;
+    setTogglingEmail(email);
+    try {
+      const res = await setClientEnable(row, next);
+      if (!res?.success) messageApi.error(res?.msg || 'Не удалось изменить статус');
+      else await loadAll();
+    } finally {
+      setTogglingEmail(null);
+    }
+  }
 
   // --- Template helpers ---
   function mergedTemplate() {
@@ -236,7 +414,10 @@ export default function JsonRouting() {
       return;
     }
     if (action !== 'check') resetTemplate(m.obj);
-    if (action !== 'read') setNotice({ type: 'success', text: m.msg });
+    if (action !== 'read') {
+      setNotice({ type: 'success', text: m.msg });
+      messageApi.success(m.msg);
+    }
   }
 
   // --- Dashboard state mutations ---
@@ -254,7 +435,7 @@ export default function JsonRouting() {
       showError(res.msg || 'Не удалось сохранить изменения.');
       return false;
     }
-    applyDashboard(res.obj);
+    applyDashboard(res.obj, false);
     if (res.msg) {
       setNotice({ type: 'success', text: res.msg });
       messageApi.success(res.msg);
@@ -327,40 +508,112 @@ export default function JsonRouting() {
 
   const clientColumns: TableColumnsType<JsonClientSummary> = [
     {
+      title: 'Вкл',
+      key: 'enable',
+      width: 60,
+      align: 'center',
+      render: (_, record) => {
+        const live = xuiByEmail.get(record.email);
+        const enabled = live ? live.enable !== false : record.enable;
+        return (
+          <Switch
+            size="small"
+            checked={enabled}
+            loading={togglingEmail === record.email}
+            disabled={!live}
+            onChange={(checked) => handleToggleEnable(record.email, checked)}
+          />
+        );
+      },
+    },
+    {
       title: 'Клиент',
       dataIndex: 'email',
       key: 'email',
-      width: 220,
+      width: 210,
       render: (_, record) => (
-        <Space orientation="vertical" size={2}>
+        <div className="jsub-client-name">
           <Space size={6} wrap>
-            <Badge status={record.enable ? 'success' : 'default'} />
             <Typography.Text strong>{record.email}</Typography.Text>
             {record.limitHwid > 0 && (
               <Tooltip title={`Лимит устройств (HWID): ${record.limitHwid}`}>
-                <Tag color="gold" icon={<LockOutlined />}>
+                <Tag color="gold" icon={<LockOutlined />} style={{ marginInlineEnd: 0 }}>
                   HWID {record.limitHwid}
                 </Tag>
               </Tooltip>
             )}
           </Space>
+          <span className="jsub-client-sub">{record.subId}</span>
           <Space size={4} wrap>
             {record.customized ? (
-              <Tag color="processing">Персонально</Tag>
+              <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                Персонально
+              </Tag>
             ) : (
-              <Tag>По умолчанию</Tag>
+              <Tag style={{ marginInlineEnd: 0 }}>По умолчанию</Tag>
             )}
-            {record.customCount > 0 && <Tag color="orange">+{record.customCount} своих</Tag>}
-            {record.groupName && <Tag>{record.groupName}</Tag>}
+            {record.customCount > 0 && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                +{record.customCount} своих
+              </Tag>
+            )}
+            {record.groupName && <Tag style={{ marginInlineEnd: 0 }}>{record.groupName}</Tag>}
           </Space>
-        </Space>
+        </div>
       ),
     },
     {
-      title: 'Подключения в JSON-подписке (по порядку)',
+      title: 'Статус и скорость',
+      key: 'status',
+      width: 140,
+      render: (_, record) => {
+        const isOnline = onlineSet.has(record.email);
+        const speed = clientSpeed[record.email];
+        const statusBadge = isOnline ? (
+          <Tag color="success">
+            <Badge status="success" /> В сети
+          </Tag>
+        ) : (
+          <Tag>Не в сети</Tag>
+        );
+        return <ClientStatusSpeedCell statusBadge={statusBadge} speed={speed} />;
+      },
+    },
+    {
+      title: 'Трафик',
+      key: 'traffic',
+      width: 165,
+      render: (_, record) => {
+        const live = xuiByEmail.get(record.email);
+        const tr = live?.traffic;
+        return (
+          <ClientTrafficCell
+            up={tr?.up ?? 0}
+            down={tr?.down ?? 0}
+            total={tr?.total ?? live?.totalGB ?? 0}
+            enabled={live ? live.enable !== false : record.enable}
+            trafficDiff={trafficDiff}
+          />
+        );
+      },
+    },
+    {
+      title: 'Срок',
+      key: 'expiry',
+      width: 96,
+      align: 'center',
+      render: (_, record) => {
+        const live = xuiByEmail.get(record.email);
+        const exp = live?.traffic?.expiryTime ?? live?.expiryTime ?? 0;
+        const expired = exp > 0 && exp < Date.now();
+        return <Tag color={expired ? 'error' : 'default'}>{formatExpiry(exp)}</Tag>;
+      },
+    },
+    {
+      title: 'Подключения JSON (по порядку)',
       key: 'effectiveItems',
       render: (_, record) => (
-        <div className="outbound-pills">
+        <div className="jsub-pills">
           {record.effectiveItems.map((it, idx) => (
             <Tag key={it.key} color={ITEM_TAG_COLORS[it.type] || 'default'}>
               {idx + 1}. {it.remarks}
@@ -370,28 +623,30 @@ export default function JsonRouting() {
       ),
     },
     {
-      title: 'Кол-во',
-      key: 'count',
-      width: 82,
-      align: 'center',
-      render: (_, record) => <Tag color="geekblue">{record.effectiveItems.length}</Tag>,
-    },
-    {
       title: 'Действия',
       key: 'actions',
-      width: 220,
+      width: 245,
       align: 'right',
       render: (_, record) => (
-        <Space size={6}>
-          <Button
-            size="small"
-            type="primary"
-            icon={<EditOutlined />}
-            onClick={() => setEditingClient(record)}
-          >
-            Настроить
-          </Button>
-          <Tooltip title="Предпросмотр JSON и тест Xray">
+        <Space size={4} wrap>
+          <Tooltip title="Настроить набор, порядок и персональные JSON-аутбаунды">
+            <Button
+              size="small"
+              type="primary"
+              icon={<PartitionOutlined />}
+              onClick={() => setEditingClient(record)}
+            >
+              Аутбаунды
+            </Button>
+          </Tooltip>
+          <Tooltip title="Параметры клиента (лимит трафика, HWID, срок, UUID, flow)">
+            <Button
+              size="small"
+              icon={<SettingOutlined />}
+              onClick={() => openEditXuiClient(record.email)}
+            />
+          </Tooltip>
+          <Tooltip title="Предпросмотр итогового JSON и тест Xray">
             <Button
               size="small"
               icon={<EyeOutlined />}
@@ -408,6 +663,14 @@ export default function JsonRouting() {
                   `JSON-ссылка ${record.email} скопирована`,
                 )
               }
+            />
+          </Tooltip>
+          <Tooltip title="Удалить клиента">
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              onClick={() => handleDeleteXuiClient(record.email)}
             />
           </Tooltip>
         </Space>
@@ -474,7 +737,7 @@ export default function JsonRouting() {
     {
       title: 'Действия',
       key: 'actions',
-      width: 170,
+      width: 190,
       align: 'right',
       render: (_, record) => (
         <Space size={6}>
@@ -503,6 +766,7 @@ export default function JsonRouting() {
 
   const pageClass = [
     'xray-page',
+    'clients-page',
     'json-subs-page',
     isDark ? 'is-dark' : '',
     isUltra ? 'is-ultra' : '',
@@ -513,6 +777,7 @@ export default function JsonRouting() {
   return (
     <ConfigProvider theme={antdThemeConfig}>
       {messageContextHolder}
+      {antModalContextHolder}
       {modalHolder}
       <Layout className={pageClass}>
         <AppSidebar confirmLeave={confirmLeave} />
@@ -521,16 +786,17 @@ export default function JsonRouting() {
             <Spin spinning={busy} delay={200}>
               <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 12]}>
                 <Col xs={12} sm={6}>
-                  <Card hoverable className="stats-card">
+                  <Card hoverable className="jsub-stats-card">
                     <Statistic
                       title="Клиенты JSON"
                       value={dash?.clients.length ?? 0}
+                      suffix={onlineSet.size > 0 ? `(${onlineSet.size} в сети)` : ''}
                       prefix={<TeamOutlined />}
                     />
                   </Card>
                 </Col>
                 <Col xs={12} sm={6}>
-                  <Card hoverable className="stats-card">
+                  <Card hoverable className="jsub-stats-card">
                     <Statistic
                       title="Базовые 3x-UI"
                       value={dash?.baseInbounds.length ?? 0}
@@ -539,7 +805,7 @@ export default function JsonRouting() {
                   </Card>
                 </Col>
                 <Col xs={12} sm={6}>
-                  <Card hoverable className="stats-card">
+                  <Card hoverable className="jsub-stats-card">
                     <Statistic
                       title="Доп. аутбаунды"
                       value={dash?.state.extras.length ?? 0}
@@ -549,7 +815,7 @@ export default function JsonRouting() {
                   </Card>
                 </Col>
                 <Col xs={12} sm={6}>
-                  <Card hoverable className="stats-card">
+                  <Card hoverable className="jsub-stats-card">
                     <Statistic title="Персональные клиенты" value={customizedCount} />
                   </Card>
                 </Col>
@@ -588,7 +854,10 @@ export default function JsonRouting() {
                           <Button
                             size="small"
                             icon={<ReloadOutlined />}
-                            onClick={loadAll}
+                            onClick={() => {
+                              void loadAll();
+                              void refreshXuiClients();
+                            }}
                             disabled={busy}
                           >
                             Обновить
@@ -606,14 +875,21 @@ export default function JsonRouting() {
                           ),
                           children: (
                             <>
-                              <div className="header-toolbar">
+                              <div className="jsub-toolbar">
                                 <Space wrap>
+                                  <Button
+                                    type="primary"
+                                    icon={<UserAddOutlined />}
+                                    onClick={openCreateClient}
+                                  >
+                                    Создать клиента
+                                  </Button>
                                   <Input.Search
                                     allowClear
                                     placeholder="Поиск клиента, sub_id или подключения..."
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
-                                    style={{ width: isMobile ? '100%' : 300 }}
+                                    style={{ width: isMobile ? '100%' : 280 }}
                                   />
                                   <Segmented
                                     value={filterMode}
@@ -627,10 +903,6 @@ export default function JsonRouting() {
                                     ]}
                                   />
                                 </Space>
-                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                  Нажмите «Настроить» у клиента, чтобы включить/выключить любые
-                                  аутбаунды, поменять их порядок или добавить персональные.
-                                </Typography.Text>
                               </div>
                               <Table
                                 rowKey="subId"
@@ -638,7 +910,7 @@ export default function JsonRouting() {
                                 dataSource={filteredClients}
                                 columns={clientColumns}
                                 pagination={false}
-                                scroll={{ x: 760 }}
+                                scroll={{ x: 1120 }}
                               />
                             </>
                           ),
@@ -649,7 +921,7 @@ export default function JsonRouting() {
                             <Space size={6}>
                               <PartitionOutlined />
                               <span>
-                                Доп. аутбаунды и Автовыбор ({dash?.state.extras.length ?? 0})
+                                Аутбаунды и Автовыбор ({dash?.state.extras.length ?? 0})
                               </span>
                             </Space>
                           ),
@@ -681,7 +953,7 @@ export default function JsonRouting() {
                                     </Button>
                                   }
                                 >
-                                  <p className="section-caption">
+                                  <p className="jsub-section-caption">
                                     Автоматически собирает выбранные базовые ноды 3x-UI в балансер{' '}
                                     <code>leastLoad</code>. Чем меньше <code>cost</code>, тем выше
                                     приоритет (1 → основной, 100 → резерв 1, 10000 → резерв 2).
@@ -741,7 +1013,7 @@ export default function JsonRouting() {
                                   </Row>
 
                                   {autoDraft.members.map((m, idx) => (
-                                    <div key={`${m.tag}-${idx}`} className="member-row">
+                                    <div key={`${m.tag}-${idx}`} className="jsub-member-row">
                                       <Input
                                         addonBefore="Нода"
                                         value={m.match}
@@ -809,15 +1081,15 @@ export default function JsonRouting() {
                               )}
 
                               <div>
-                                <div className="header-toolbar">
+                                <div className="jsub-toolbar">
                                   <div>
                                     <Typography.Title level={5} style={{ margin: 0 }}>
-                                      Каталог дополнительных профилей
+                                      Каталог дополнительных аутбаундов и профилей
                                     </Typography.Title>
                                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                      Внешние серверы и балансеры (Германия, LTE-Обход, Эстония и
-                                      т.д.). Работают поверх общего шаблона маршрутизации и
-                                      подключаются клиентам целиком или точечно.
+                                      Создавайте аутбаунды через штатную визуальную форму 3x-UI
+                                      (VLESS, Reality, SNI, Hysteria2, FinalMask, импорт по ссылке)
+                                      или редактируйте JSON напрямую.
                                     </Typography.Text>
                                   </div>
                                   <Button
@@ -828,7 +1100,7 @@ export default function JsonRouting() {
                                       setExtraDrawerOpen(true);
                                     }}
                                   >
-                                    Добавить профиль
+                                    Создать аутбаунд / профиль
                                   </Button>
                                 </div>
                                 <Table
@@ -837,7 +1109,7 @@ export default function JsonRouting() {
                                   dataSource={dash?.state.extras ?? []}
                                   columns={extraColumns}
                                   pagination={false}
-                                  scroll={{ x: 700 }}
+                                  scroll={{ x: 720 }}
                                 />
                               </div>
                             </Space>
@@ -911,40 +1183,30 @@ export default function JsonRouting() {
                                 </p>
                               </div>
 
-                              {savedTpl ? (
-                                <>
-                                  <Radio.Group
-                                    disabled={busy}
-                                    buttonStyle="solid"
-                                    value={section}
-                                    size={isMobile ? 'small' : 'middle'}
-                                    onChange={(e) => switchSection(e.target.value)}
-                                  >
-                                    {TEMPLATE_SECTIONS.map(([key, label]) => (
-                                      <Radio.Button value={key} key={key}>
-                                        {label}
-                                      </Radio.Button>
-                                    ))}
-                                  </Radio.Group>
-                                  <JsonEditor
-                                    key={section}
-                                    value={rawTpl}
-                                    onChange={(v) => {
-                                      setRawTpl(v);
-                                      setNotice(undefined);
-                                    }}
-                                    minHeight="420px"
-                                    maxHeight="68vh"
-                                    readOnly={busy}
-                                  />
-                                </>
-                              ) : (
-                                !busy && (
-                                  <Button onClick={() => actTemplate('read')}>
-                                    Загрузить шаблон
-                                  </Button>
-                                )
-                              )}
+                              <Radio.Group
+                                disabled={busy || !savedTpl}
+                                buttonStyle="solid"
+                                value={section}
+                                size={isMobile ? 'small' : 'middle'}
+                                onChange={(e) => switchSection(e.target.value)}
+                              >
+                                {TEMPLATE_SECTIONS.map(([key, label]) => (
+                                  <Radio.Button value={key} key={key}>
+                                    {label}
+                                  </Radio.Button>
+                                ))}
+                              </Radio.Group>
+                              <JsonEditor
+                                key={section}
+                                value={rawTpl}
+                                onChange={(v) => {
+                                  setRawTpl(v);
+                                  setNotice(undefined);
+                                }}
+                                minHeight="420px"
+                                maxHeight="68vh"
+                                readOnly={busy}
+                              />
                             </Space>
                           ),
                         },
@@ -982,6 +1244,24 @@ export default function JsonRouting() {
           />
         </>
       )}
+
+      <LazyMount when={clientFormOpen}>
+        <ClientFormModal
+          key={clientFormSession.id}
+          open={clientFormOpen}
+          mode={clientFormSession.mode}
+          client={clientFormSession.client}
+          attachedIds={clientFormSession.attachedIds}
+          attachedExternalLinks={clientFormSession.externalLinks}
+          tunnelAllowedIPs={clientFormSession.tunnelAllowedIPs}
+          inbounds={xuiInbounds}
+          tgBotEnable={tgBotEnable}
+          groups={allGroups}
+          save={handleSaveXuiClient}
+          resetTraffic={resetTraffic}
+          onOpenChange={setClientFormOpen}
+        />
+      </LazyMount>
 
       <PreviewModal
         open={Boolean(previewData)}

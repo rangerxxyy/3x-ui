@@ -3,7 +3,7 @@ import {
   Alert,
   Button,
   Divider,
-  Drawer,
+  Modal,
   Popconfirm,
   Space,
   Switch,
@@ -279,20 +279,20 @@ export default function ClientConfigDrawer({
 
   return (
     <>
-      <Drawer
+      <Modal
         title={
           client ? (
             <Space>
-              <span>Настройка JSON: {client.email}</span>
+              <span>JSON-аутбаунды клиента: {client.email}</span>
               <Tag color="green">{activeCount} активных</Tag>
             </Space>
           ) : (
-            'Настройка клиента'
+            'Настройка JSON-аутбаундов'
           )
         }
         open={open}
-        onClose={onClose}
-        size="large"
+        onCancel={onClose}
+        width={780}
         destroyOnHidden
         footer={
           <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -330,18 +330,18 @@ export default function ClientConfigDrawer({
 
           <Typography.Text type="secondary">
             Управляйте набором и порядком подключений в JSON-подписке этого клиента. Изменения
-            применяются сразу при следующем обновлении подписки, Base64 не затрагивается.
+            применяются сразу при обновлении подписки, Base64 не затрагивается.
           </Typography.Text>
 
-          <div className="order-list">
+          <div className="jsub-order-list">
             {entries.map((entry, idx) => {
               const meta = TYPE_META[entry.type];
               return (
                 <div
                   key={entry.key}
-                  className={`order-row ${!entry.enabled || entry.globalDisabled ? 'is-disabled' : ''}`}
+                  className={`jsub-order-row ${!entry.enabled || entry.globalDisabled ? 'is-disabled' : ''}`}
                 >
-                  <div className="order-row-left">
+                  <div className="jsub-order-row-left">
                     <Switch
                       size="small"
                       checked={entry.enabled && !entry.globalDisabled}
@@ -350,15 +350,15 @@ export default function ClientConfigDrawer({
                     />
                     <Tag color={meta.color}>{meta.label}</Tag>
                     <Tooltip title={entry.remarks}>
-                      <span className="order-row-title">{entry.remarks}</span>
+                      <span className="jsub-order-row-title">{entry.remarks}</span>
                     </Tooltip>
                     <Tag>{entry.protocol}</Tag>
                     {entry.globalDisabled && <Tag color="default">выкл. глобально</Tag>}
                   </div>
-                  <Space size={4}>
+                  <div className="jsub-order-row-actions">
                     {entry.type === 'custom' && entry.customProfile && (
                       <>
-                        <Tooltip title="Редактировать JSON">
+                        <Tooltip title="Редактировать (Форма 3x-UI / JSON)">
                           <Button
                             size="small"
                             icon={<EditOutlined />}
@@ -378,32 +378,36 @@ export default function ClientConfigDrawer({
                         </Popconfirm>
                       </>
                     )}
-                    <Button
-                      size="small"
-                      icon={<ArrowUpOutlined />}
-                      disabled={idx === 0}
-                      onClick={() => moveEntry(idx, -1)}
-                    />
-                    <Button
-                      size="small"
-                      icon={<ArrowDownOutlined />}
-                      disabled={idx === entries.length - 1}
-                      onClick={() => moveEntry(idx, 1)}
-                    />
-                  </Space>
+                    <Tooltip title="Выше">
+                      <Button
+                        size="small"
+                        icon={<ArrowUpOutlined />}
+                        disabled={idx === 0}
+                        onClick={() => moveEntry(idx, -1)}
+                      />
+                    </Tooltip>
+                    <Tooltip title="Ниже">
+                      <Button
+                        size="small"
+                        icon={<ArrowDownOutlined />}
+                        disabled={idx === entries.length - 1}
+                        onClick={() => moveEntry(idx, 1)}
+                      />
+                    </Tooltip>
+                  </div>
                 </div>
               );
             })}
           </div>
 
-          <Divider style={{ margin: '8px 0' }} />
+          <Divider style={{ margin: '6px 0' }} />
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="jsub-toolbar" style={{ marginBottom: 0 }}>
             <div>
               <Typography.Text strong>Персональные аутбаунды</Typography.Text>
               <div>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  Будут видны только этому клиенту, с автоматическим применением общего шаблона
+                  Видны только этому клиенту, с автоматическим применением общего шаблона
                   маршрутизации.
                 </Typography.Text>
               </div>
@@ -420,7 +424,7 @@ export default function ClientConfigDrawer({
             </Button>
           </div>
         </Space>
-      </Drawer>
+      </Modal>
 
       <ExtraProfileDrawer
         open={customEditorOpen}

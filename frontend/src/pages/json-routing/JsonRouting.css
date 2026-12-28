@@ -1,8 +1,9 @@
-.json-subs-page .stats-card .ant-card-body {
+/* Portal-safe styles: work both inside .json-subs-page and inside Ant Design Modals/Drawers */
+.jsub-stats-card .ant-card-body {
   padding: 16px 20px;
 }
 
-.json-subs-page .header-toolbar {
+.jsub-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -11,41 +12,46 @@
   margin-bottom: 16px;
 }
 
-.json-subs-page .outbound-pills {
+.jsub-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
 }
 
-.json-subs-page .outbound-pills .ant-tag {
+.jsub-pills .ant-tag {
   margin-inline-end: 0;
   font-size: 12px;
   line-height: 20px;
 }
 
-.json-subs-page .order-list {
+.jsub-order-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
 }
 
-.json-subs-page .order-row {
+.jsub-order-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 10px 14px;
   border-radius: 8px;
-  border: 1px solid var(--ant-color-border-secondary);
-  background: var(--ant-color-bg-container);
-  transition: border-color 0.15s ease, opacity 0.15s ease;
+  border: 1px solid var(--ant-color-border-secondary, rgba(255, 255, 255, 0.12));
+  background: var(--ant-color-fill-quaternary, rgba(255, 255, 255, 0.02));
+  transition: border-color 0.15s ease, opacity 0.15s ease, background 0.15s ease;
 }
 
-.json-subs-page .order-row.is-disabled {
-  opacity: 0.52;
+.jsub-order-row:hover {
+  border-color: var(--ant-color-primary-border, #1668dc);
 }
 
-.json-subs-page .order-row-left {
+.jsub-order-row.is-disabled {
+  opacity: 0.5;
+}
+
+.jsub-order-row-left {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -53,29 +59,68 @@
   flex: 1;
 }
 
-.json-subs-page .order-row-title {
+.jsub-order-row-left .ant-tag {
+  margin-inline-end: 0;
+  flex-shrink: 0;
+}
+
+.jsub-order-row-title {
   font-weight: 500;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 80px;
+}
+
+.jsub-order-row-sub {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.json-subs-page .section-caption {
+.jsub-order-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.jsub-section-caption {
   margin: 0 0 12px;
   color: var(--ant-color-text-secondary);
   font-size: 13px;
 }
 
-.json-subs-page .member-row {
+.jsub-member-row {
   display: grid;
-  grid-template-columns: 1fr 140px 110px auto;
+  grid-template-columns: 1fr 140px 120px auto;
   gap: 8px;
   align-items: center;
   margin-bottom: 8px;
 }
 
+.jsub-client-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.jsub-client-sub {
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  font-family: monospace;
+}
+
 @media (max-width: 640px) {
-  .json-subs-page .member-row {
+  .jsub-member-row {
     grid-template-columns: 1fr;
+  }
+
+  .jsub-order-row {
+    flex-wrap: wrap;
   }
 }

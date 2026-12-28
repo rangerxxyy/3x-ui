@@ -14,15 +14,17 @@ import (
 var profileLock = make(chan struct{}, 1)
 
 func jsonProfile(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+
 	select {
 	case profileLock <- struct{}{}:
 		defer func() { <-profileLock }()
-	default:
-		c.JSON(200, gin.H{"success": false, "msg": "Идёт проверка правил. Повторите через несколько секунд."})
+	case <-ctx.Done():
+		c.JSON(200, gin.H{"success": false, "msg": "Время ожидания операции истекло. Повторите запрос."})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-	defer cancel()
+
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-B", "/opt/sub-json/editor.py")
 	cmd.Dir = "/opt/sub-json"
 	cmd.Stdin = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)

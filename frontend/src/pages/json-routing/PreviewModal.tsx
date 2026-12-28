@@ -44,7 +44,7 @@ export default function PreviewModal({ open, data, onClose, onCopy }: PreviewMod
                 : 'Обнаружены ошибки проверки Xray в одной или нескольких конфигурациях.'
             }
           />
-          <div className="outbound-pills">
+          <div className="jsub-pills">
             {data.results.map((r, i) => (
               <Tag
                 key={`${r.remarks}-${i}`}

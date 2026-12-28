@@ -6,17 +6,53 @@ import { EditorView } from '@codemirror/view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import JsonRouting from '@/pages/JsonRouting';
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('@/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils')>()),
-  HttpUtil: { post },
+  HttpUtil: { post, get },
+}));
+vi.mock('@/hooks/useWebSocket', () => ({ useWebSocket: vi.fn() }));
+vi.mock('@/hooks/useClients', () => ({
+  useClients: () => ({
+    clients: [
+      {
+        email: 'MyIphone',
+        enable: true,
+        subId: 'abc123',
+        totalGB: 0,
+        expiryTime: 0,
+        traffic: { up: 1024, down: 2048, total: 0, expiryTime: 0, enable: true },
+      },
+    ],
+    inbounds: [],
+    onlines: ['MyIphone'],
+    allGroups: [],
+    tgBotEnable: false,
+    trafficDiff: 0,
+    clientSpeed: {},
+    hydrate: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    attach: vi.fn(),
+    detach: vi.fn(),
+    setExternalLinks: vi.fn(),
+    setEnable: vi.fn(),
+    resetTraffic: vi.fn(),
+    refresh: vi.fn(),
+    applyTrafficEvent: vi.fn(),
+    applyClientStatsEvent: vi.fn(),
+  }),
 }));
 
 afterEach(() => {
   cleanup();
   post.mockReset();
+  get.mockReset();
   localStorage.clear();
 });
+
+const MOCK_TPL = { revision: '1', template: '{"routing":{"rules":[]},"dns":{}}', backup: 'no' };
 
 const MOCK_DASH = {
   subJsonURI: 'https://example.com/sub/',
@@ -72,12 +108,11 @@ const MOCK_DASH = {
   },
   stateRevision: 'rev-1',
   stateBackup: 'no',
+  templateModel: MOCK_TPL,
 };
 
-const MOCK_TPL = { revision: '1', template: '{"routing":{"rules":[]},"dns":{}}', backup: 'no' };
-
 it.each(['light', 'dark', 'ultra'])(
-  'JSON subscriptions dashboard & template editor in %s mode',
+  'JSON subscriptions unified load, client modal, and template editor in %s mode',
   async (mode) => {
     localStorage.setItem('theme-mode', mode === 'light' ? 'light' : 'dark');
     localStorage.setItem('isUltraDarkThemeEnabled', String(mode === 'ultra'));
@@ -85,12 +120,8 @@ it.each(['light', 'dark', 'ultra'])(
     post.mockImplementation(async (url: string, body?: { action?: string }) => {
       if (!url.endsWith('profile')) return { success: true, obj: {} };
       if (body?.action === 'dashboard') return { success: true, obj: MOCK_DASH, msg: '' };
-      if (body?.action === 'read' || body?.action === 'save') {
-        return { success: true, obj: MOCK_TPL, msg: 'OK' };
-      }
-      if (body?.action === 'save_client') {
-        return { success: true, obj: MOCK_DASH, msg: 'Saved' };
-      }
+      if (body?.action === 'save') return { success: true, obj: MOCK_TPL, msg: 'OK' };
+      if (body?.action === 'save_client') return { success: true, obj: MOCK_DASH, msg: 'Saved' };
       return { success: true, obj: MOCK_DASH, msg: 'OK' };
     });
 
@@ -104,6 +135,9 @@ it.each(['light', 'dark', 'ultra'])(
     );
 
     await waitFor(() => expect(screen.getByText('MyIphone')).toBeTruthy());
+    // Single-request dashboard load — should NOT fire parallel `read`
+    expect(post.mock.calls.filter((c) => c[1]?.action === 'read').length).toBe(0);
+    expect(screen.getByText('Создать клиента')).toBeTruthy();
     expect(container.querySelector('.xray-page')?.classList.contains('is-dark')).toBe(
       mode !== 'light',
     );
@@ -111,15 +145,15 @@ it.each(['light', 'dark', 'ultra'])(
       mode === 'ultra',
     );
 
-    // Open client config drawer and save
-    fireEvent.click(screen.getByText('Настроить'));
+    // Open client outbounds modal and save
+    fireEvent.click(screen.getByText('Аутбаунды'));
     await waitFor(() => expect(screen.getByText('Сохранить клиента')).toBeTruthy());
     fireEvent.click(screen.getByText('Сохранить клиента'));
     await waitFor(() =>
       expect(post.mock.calls.some((c) => c[1]?.action === 'save_client')).toBe(true),
     );
 
-    // Switch to global JSON template tab and verify CodeMirror editor
+    // Template tab is ALREADY loaded without clicking any "Load template" button!
     fireEvent.click(screen.getByText('Общий шаблон JSON'));
     await waitFor(() => expect(container.querySelector('.cm-editor')).toBeTruthy());
     const view = () => EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;

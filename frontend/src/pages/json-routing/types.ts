@@ -87,6 +87,7 @@ export type DashboardData = {
   state: SubJsonState;
   stateRevision: string;
   stateBackup: string;
+  templateModel?: TemplateModel | null;
 };
 
 export type ClientPreviewResult = {
