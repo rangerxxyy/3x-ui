@@ -32,11 +32,11 @@ import {
   DeleteOutlined,
   EditOutlined,
   EyeOutlined,
+  ImportOutlined,
   LockOutlined,
   PartitionOutlined,
   PlusOutlined,
   ReloadOutlined,
-  SettingOutlined,
   TeamOutlined,
   ThunderboltOutlined,
   UndoOutlined,
@@ -55,12 +55,12 @@ import { ClientStatusSpeedCell } from './clients/RowCells';
 import { parseJsonObject } from '@/lib/xray/json-error';
 import { HttpUtil } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
-import ClientConfigDrawer from './json-routing/ClientConfigDrawer';
+import JsonClientModal, { type UnifiedClientSavePayload } from './json-routing/JsonClientModal';
+import SingleOutboundModal from './json-routing/SingleOutboundModal';
 import ExtraProfileDrawer from './json-routing/ExtraProfileDrawer';
 import PreviewModal from './json-routing/PreviewModal';
 import type {
   AutoBalancerSpec,
-  ClientOverride,
   ClientPreviewData,
   DashboardData,
   ExtraProfile,
@@ -162,7 +162,23 @@ export default function JsonRouting() {
   const [dash, setDash] = useState<DashboardData>();
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'custom' | 'default'>('all');
-  const [editingClient, setEditingClient] = useState<JsonClientSummary | null>(null);
+  const [jsonClientModal, setJsonClientModal] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    initialTab: 'basic' | 'outbounds' | 'raw';
+    jsonClient: JsonClientSummary | null;
+    xuiClient: ClientRecord | null;
+    attachedInboundIds: number[];
+  }>({
+    open: false,
+    mode: 'create',
+    initialTab: 'basic',
+    jsonClient: null,
+    xuiClient: null,
+    attachedInboundIds: [],
+  });
+  const [singleOutboundOpen, setSingleOutboundOpen] = useState(false);
+  const [editingSingleOutbound, setEditingSingleOutbound] = useState<ExtraProfile | null>(null);
   const [extraDrawerOpen, setExtraDrawerOpen] = useState(false);
   const [editingExtra, setEditingExtra] = useState<ExtraProfile | null>(null);
   const [previewData, setPreviewData] = useState<ClientPreviewData | null>(null);
@@ -238,11 +254,103 @@ export default function JsonRouting() {
     }
   }, [loadAll]);
 
-  // --- Native 3x-UI ClientFormModal handlers ---
+  // --- Unified JSON Client Modal handlers (Create & Edit client + JSON outbounds + raw JSON) ---
   function openCreateClient() {
-    const id = ++formSeq.current;
-    setClientFormSession({ id, mode: 'add', client: null });
-    setClientFormOpen(true);
+    setJsonClientModal({
+      open: true,
+      mode: 'create',
+      initialTab: 'basic',
+      jsonClient: null,
+      xuiClient: null,
+      attachedInboundIds: [],
+    });
+  }
+
+  async function openUnifiedEditClient(
+    record: JsonClientSummary,
+    initialTab: 'basic' | 'outbounds' | 'raw' = 'outbounds',
+  ) {
+    const row = xuiByEmail.get(record.email) ?? null;
+    const full = await hydrate(record.email, true).catch(() => null);
+    setJsonClientModal({
+      open: true,
+      mode: 'edit',
+      initialTab,
+      jsonClient: record,
+      xuiClient: full ? ({ ...(row ?? {}), ...full.client } as ClientRecord) : row,
+      attachedInboundIds: full ? [...full.inboundIds] : [],
+    });
+  }
+
+  async function handleSaveUnifiedClient(p: UnifiedClientSavePayload): Promise<boolean> {
+    if (!dash) return false;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      if (p.mode === 'create') {
+        const res = await createClient({
+          client: p.xuiClientPayload,
+          inboundIds: p.inboundIds,
+        });
+        if (!res?.success) {
+          showError(res?.msg || 'Не удалось создать клиента в 3x-UI.');
+          return false;
+        }
+      } else {
+        const origEmail = p.originalEmail || String(p.xuiClientPayload.email || '');
+        const upd = await updateClient(origEmail, p.xuiClientPayload);
+        if (!upd?.success) {
+          showError(upd?.msg || 'Не удалось обновить параметры клиента в 3x-UI.');
+          return false;
+        }
+        const nextEmail = String(p.xuiClientPayload.email || origEmail).trim() || origEmail;
+        const prevSet = new Set(p.originalInboundIds);
+        const nextSet = new Set(p.inboundIds);
+        const toAttach = [...nextSet].filter((id) => !prevSet.has(id));
+        const toDetach = [...prevSet].filter((id) => !nextSet.has(id));
+        if (toAttach.length > 0) {
+          const r = await attachInbounds(nextEmail, toAttach);
+          if (!r?.success) {
+            showError(r?.msg || 'Не удалось привязать входящие.');
+            return false;
+          }
+        }
+        if (toDetach.length > 0) {
+          const r = await detachInbounds(nextEmail, toDetach);
+          if (!r?.success) {
+            showError(r?.msg || 'Не удалось отвязать входящие.');
+            return false;
+          }
+        }
+      }
+
+      const saveRes = await HttpUtil.post<DashboardData>(
+        API_URL,
+        {
+          action: 'save_client',
+          subId: p.subId,
+          config: p.jsonConfig,
+          stateRevision: dash.stateRevision,
+        },
+        JSON_OPTS,
+      );
+      if (!saveRes.success || !saveRes.obj) {
+        showError(saveRes.msg || 'Клиент сохранён в 3x-UI, но не удалось сохранить его JSON.');
+        await Promise.all([refreshXuiClients(), loadAll()]);
+        return false;
+      }
+      applyDashboard(saveRes.obj, false);
+      await refreshXuiClients();
+      const msgText =
+        p.mode === 'create'
+          ? `JSON-клиент «${String(p.xuiClientPayload.email)}» создан`
+          : `Клиент «${String(p.xuiClientPayload.email)}» и его JSON обновлены`;
+      setNotice({ type: 'success', text: msgText });
+      messageApi.success(msgText);
+      return true;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function openEditXuiClient(email: string) {
@@ -443,16 +551,29 @@ export default function JsonRouting() {
     return true;
   }
 
-  async function handleSaveClient(subId: string, config: ClientOverride) {
-    return mutateState({ action: 'save_client', subId, config });
-  }
-
   async function handleResetClient(subId: string) {
     return mutateState({ action: 'reset_client', subId });
   }
 
-  async function handleSaveExtra(extra: ExtraProfile, originalId?: string) {
-    return mutateState({ action: 'save_extra', extra, originalId });
+  async function handleSaveExtra(
+    extra: ExtraProfile,
+    originalId?: string,
+    assignSubIds?: string[],
+  ) {
+    return mutateState({ action: 'save_extra', extra, originalId, assignSubIds });
+  }
+
+  function openEditCatalogItem(record: ExtraProfile) {
+    const nonSys = record.outbounds.filter(
+      (o) => o.protocol !== 'freedom' && o.protocol !== 'blackhole',
+    );
+    if (record.balancer || nonSys.length > 1) {
+      setEditingExtra(record);
+      setExtraDrawerOpen(true);
+    } else {
+      setEditingSingleOutbound(record);
+      setSingleOutboundOpen(true);
+    }
   }
 
   async function handleDeleteExtra(id: string) {
@@ -625,25 +746,25 @@ export default function JsonRouting() {
     {
       title: 'Действия',
       key: 'actions',
-      width: 245,
+      width: 265,
       align: 'right',
       render: (_, record) => (
         <Space size={4} wrap>
-          <Tooltip title="Настроить набор, порядок и персональные JSON-аутбаунды">
+          <Tooltip title="Редактор клиента: параметры, JSON-аутбаунды, подписи Happ и сырой JSON">
             <Button
               size="small"
               type="primary"
               icon={<PartitionOutlined />}
-              onClick={() => setEditingClient(record)}
+              onClick={() => void openUnifiedEditClient(record, 'outbounds')}
             >
-              Аутбаунды
+              Редактор JSON
             </Button>
           </Tooltip>
-          <Tooltip title="Параметры клиента (лимит трафика, HWID, срок, UUID, flow)">
+          <Tooltip title="Открыть вкладку сырого JSON этого клиента">
             <Button
               size="small"
-              icon={<SettingOutlined />}
-              onClick={() => openEditXuiClient(record.email)}
+              icon={<CodeOutlined />}
+              onClick={() => void openUnifiedEditClient(record, 'raw')}
             />
           </Tooltip>
           <Tooltip title="Предпросмотр итогового JSON и тест Xray">
@@ -680,15 +801,22 @@ export default function JsonRouting() {
 
   const extraColumns: TableColumnsType<ExtraProfile> = [
     {
-      title: 'Профиль',
+      title: 'Аутбаунд / Профиль',
       dataIndex: 'remarks',
       key: 'remarks',
       render: (_, record) => (
         <Space orientation="vertical" size={2}>
           <Typography.Text strong>{record.remarks}</Typography.Text>
-          <Typography.Text type="secondary" code style={{ fontSize: 11 }}>
-            {record.id}
-          </Typography.Text>
+          <Space size={4} wrap>
+            <Typography.Text type="secondary" code style={{ fontSize: 11 }}>
+              {record.id}
+            </Typography.Text>
+            {record.serverDescription && (
+              <Tag color="geekblue" style={{ fontSize: 11, marginInlineEnd: 0 }}>
+                Happ: {record.serverDescription}
+              </Tag>
+            )}
+          </Space>
         </Space>
       ),
     },
@@ -744,10 +872,7 @@ export default function JsonRouting() {
           <Button
             size="small"
             icon={<EditOutlined />}
-            onClick={() => {
-              setEditingExtra(record);
-              setExtraDrawerOpen(true);
-            }}
+            onClick={() => openEditCatalogItem(record)}
           >
             Править
           </Button>
@@ -959,7 +1084,7 @@ export default function JsonRouting() {
                                     приоритет (1 → основной, 100 → резерв 1, 10000 → резерв 2).
                                   </p>
                                   <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
-                                    <Col xs={24} sm={8}>
+                                    <Col xs={24} sm={6}>
                                       <Typography.Text type="secondary">Название</Typography.Text>
                                       <Input
                                         value={autoDraft.remarks}
@@ -968,7 +1093,23 @@ export default function JsonRouting() {
                                         }
                                       />
                                     </Col>
-                                    <Col xs={24} sm={8}>
+                                    <Col xs={24} sm={6}>
+                                      <Typography.Text type="secondary">
+                                        Подпись в Happ (meta, до 30)
+                                      </Typography.Text>
+                                      <Input
+                                        maxLength={60}
+                                        placeholder="Не пингуется, но работает"
+                                        value={autoDraft.serverDescription || ''}
+                                        onChange={(e) =>
+                                          setAutoDraft({
+                                            ...autoDraft,
+                                            serverDescription: e.target.value,
+                                          })
+                                        }
+                                      />
+                                    </Col>
+                                    <Col xs={24} sm={5}>
                                       <Typography.Text type="secondary">Probe URL</Typography.Text>
                                       <Input
                                         value={autoDraft.probeURL}
@@ -977,7 +1118,7 @@ export default function JsonRouting() {
                                         }
                                       />
                                     </Col>
-                                    <Col xs={8} sm={3}>
+                                    <Col xs={8} sm={2}>
                                       <Typography.Text type="secondary">Интервал</Typography.Text>
                                       <Input
                                         value={autoDraft.probeInterval}
@@ -1015,7 +1156,7 @@ export default function JsonRouting() {
                                   {autoDraft.members.map((m, idx) => (
                                     <div key={`${m.tag}-${idx}`} className="jsub-member-row">
                                       <Input
-                                        addonBefore="Нода"
+                                        prefix="Нода:"
                                         value={m.match}
                                         onChange={(e) => {
                                           const members = [...autoDraft.members];
@@ -1024,7 +1165,7 @@ export default function JsonRouting() {
                                         }}
                                       />
                                       <Input
-                                        addonBefore="Tag"
+                                        prefix="Tag:"
                                         value={m.tag}
                                         onChange={(e) => {
                                           const members = [...autoDraft.members];
@@ -1036,7 +1177,7 @@ export default function JsonRouting() {
                                         style={{ width: '100%' }}
                                         min={0.000001}
                                         value={m.cost}
-                                        addonBefore="Cost"
+                                        prefix="Cost:"
                                         onChange={(val) => {
                                           const members = [...autoDraft.members];
                                           members[idx] = { ...m, cost: Number(val ?? 1) };
@@ -1084,24 +1225,35 @@ export default function JsonRouting() {
                                 <div className="jsub-toolbar">
                                   <div>
                                     <Typography.Title level={5} style={{ margin: 0 }}>
-                                      Каталог дополнительных аутбаундов и профилей
+                                      Отдельные аутбаунды и профили
                                     </Typography.Title>
                                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                      Создавайте аутбаунды через штатную визуальную форму 3x-UI
-                                      (VLESS, Reality, SNI, Hysteria2, FinalMask, импорт по ссылке)
-                                      или редактируйте JSON напрямую.
+                                      «Новый аутбаунд» сразу генерирует UUID, ShortId и SpiderX и
+                                      позволяет править параметры или JSON; «Импорт / Балансер» —
+                                      для сложных мульти-аутбаунд конфигов.
                                     </Typography.Text>
                                   </div>
-                                  <Button
-                                    type="primary"
-                                    icon={<PlusOutlined />}
-                                    onClick={() => {
-                                      setEditingExtra(null);
-                                      setExtraDrawerOpen(true);
-                                    }}
-                                  >
-                                    Создать аутбаунд / профиль
-                                  </Button>
+                                  <Space wrap>
+                                    <Button
+                                      type="primary"
+                                      icon={<PlusOutlined />}
+                                      onClick={() => {
+                                        setEditingSingleOutbound(null);
+                                        setSingleOutboundOpen(true);
+                                      }}
+                                    >
+                                      Новый аутбаунд
+                                    </Button>
+                                    <Button
+                                      icon={<ImportOutlined />}
+                                      onClick={() => {
+                                        setEditingExtra(null);
+                                        setExtraDrawerOpen(true);
+                                      }}
+                                    >
+                                      Импорт / Балансер
+                                    </Button>
+                                  </Space>
                                 </div>
                                 <Table
                                   rowKey="id"
@@ -1222,16 +1374,43 @@ export default function JsonRouting() {
 
       {dash && (
         <>
-          <ClientConfigDrawer
-            open={Boolean(editingClient)}
-            client={editingClient}
+          <JsonClientModal
+            open={jsonClientModal.open}
+            mode={jsonClientModal.mode}
+            initialTab={jsonClientModal.initialTab}
+            jsonClient={jsonClientModal.jsonClient}
+            xuiClient={jsonClientModal.xuiClient}
+            attachedInboundIds={jsonClientModal.attachedInboundIds}
+            xuiInbounds={xuiInbounds}
             baseInbounds={dash.baseInbounds}
             autoBalancer={dash.state.autoBalancer}
             extras={dash.state.extras}
+            groups={allGroups}
             saving={busy}
-            onClose={() => setEditingClient(null)}
-            onSave={handleSaveClient}
-            onReset={handleResetClient}
+            onClose={() => setJsonClientModal((prev) => ({ ...prev, open: false }))}
+            onSave={handleSaveUnifiedClient}
+            onResetJson={handleResetClient}
+            onResetTraffic={async (c) => {
+              const res = await resetTraffic(c);
+              if (res?.success) {
+                messageApi.success(`Трафик «${c.email}» сброшен`);
+                await refreshXuiClients();
+              }
+            }}
+            onOpenAdvancedXui={(email) => void openEditXuiClient(email)}
+          />
+          <SingleOutboundModal
+            open={singleOutboundOpen}
+            mode="catalog"
+            initial={editingSingleOutbound}
+            baseInbounds={dash.baseInbounds}
+            clients={dash.clients}
+            saving={busy}
+            onClose={() => {
+              setSingleOutboundOpen(false);
+              setEditingSingleOutbound(null);
+            }}
+            onSave={handleSaveExtra}
           />
           <ExtraProfileDrawer
             open={extraDrawerOpen}

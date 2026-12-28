@@ -29,6 +29,7 @@ import {
 import { JsonEditor } from '@/components/form';
 import { LazyMount } from '@/components/utility';
 import { HttpUtil } from '@/utils';
+import { createRandomizedOutbound } from './SingleOutboundModal';
 import type { BaseInbound, ExtraProfile, ExtractedProfile } from './types';
 
 const OutboundFormModal = lazy(() => import('@/pages/xray/outbounds/OutboundFormModal'));
@@ -43,31 +44,13 @@ interface ExtraProfileDrawerProps {
   onSave: (profile: ExtraProfile, originalId?: string) => Promise<boolean> | boolean;
 }
 
-const DEFAULT_OUTBOUNDS: Record<string, unknown>[] = [
-  {
-    protocol: 'vless',
-    settings: {
-      address: 'example.com',
-      port: 443,
-      id: '00000000-0000-0000-0000-000000000000',
-      encryption: 'none',
-      flow: 'xtls-rprx-vision',
-    },
-    streamSettings: {
-      network: 'tcp',
-      security: 'reality',
-      realitySettings: {
-        fingerprint: 'firefox',
-        publicKey: '',
-        serverName: 'example.com',
-        shortId: '',
-      },
-    },
-    tag: 'proxy',
-  },
-  { protocol: 'freedom', tag: 'direct' },
-  { protocol: 'blackhole', tag: 'block' },
-];
+function buildDefaultOutbounds(): Record<string, unknown>[] {
+  return [
+    createRandomizedOutbound('vless'),
+    { protocol: 'freedom', tag: 'direct' },
+    { protocol: 'blackhole', tag: 'block' },
+  ];
+}
 
 const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 
@@ -110,6 +93,7 @@ export default function ExtraProfileDrawer({
   const [tab, setTab] = useState<'visual' | 'json'>('visual');
   const [id, setId] = useState('');
   const [remarks, setRemarks] = useState('');
+  const [serverDescription, setServerDescription] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [defaultForNew, setDefaultForNew] = useState(true);
   const [position, setPosition] = useState('bottom');
@@ -147,6 +131,7 @@ export default function ExtraProfileDrawer({
     if (initial) {
       setId(initial.id);
       setRemarks(initial.remarks);
+      setServerDescription(initial.serverDescription || '');
       setEnabled(initial.enabled);
       setDefaultForNew(initial.defaultForNew ?? true);
       setPosition(initial.position || 'bottom');
@@ -160,9 +145,10 @@ export default function ExtraProfileDrawer({
       setBalancer(b);
       syncJsonFromStructured(obs, o1, o2, b);
     } else {
-      const obs = structuredClone(DEFAULT_OUTBOUNDS);
+      const obs = buildDefaultOutbounds();
       setId(slugifyId(mode === 'custom' ? 'custom' : 'node'));
       setRemarks('');
+      setServerDescription('');
       setEnabled(true);
       setDefaultForNew(true);
       setPosition('bottom');
@@ -271,6 +257,9 @@ export default function ExtraProfileDrawer({
       return;
     }
     if (!remarks.trim() && res.obj.remarks) setRemarks(res.obj.remarks);
+    if (!serverDescription.trim() && res.obj.serverDescription) {
+      setServerDescription(res.obj.serverDescription);
+    }
     const obs = res.obj.outbounds;
     const o1 = res.obj.observatory ?? null;
     const o2 = res.obj.burstObservatory ?? null;
@@ -325,6 +314,7 @@ export default function ExtraProfileDrawer({
     const next: ExtraProfile = {
       id: cleanId,
       remarks: cleanRemarks,
+      serverDescription: serverDescription.trim() || undefined,
       enabled,
       defaultForNew: mode === 'catalog' ? defaultForNew : undefined,
       position: mode === 'catalog' ? position : undefined,
@@ -375,7 +365,7 @@ export default function ExtraProfileDrawer({
           {error && <Alert showIcon type="error" title={error} />}
 
           <Row gutter={[12, 12]}>
-            <Col xs={24} sm={14}>
+            <Col xs={24} sm={10}>
               <Typography.Text strong>Название в подписке (remarks)</Typography.Text>
               <Input
                 style={{ marginTop: 4 }}
@@ -384,7 +374,17 @@ export default function ExtraProfileDrawer({
                 placeholder="🇪🇪 Эстония [TCP]"
               />
             </Col>
-            <Col xs={24} sm={10}>
+            <Col xs={24} sm={8}>
+              <Typography.Text strong>Подпись в Happ (meta, до 30)</Typography.Text>
+              <Input
+                style={{ marginTop: 4 }}
+                value={serverDescription}
+                onChange={(e) => setServerDescription(e.target.value)}
+                placeholder="напр. Не пингуется, но работает"
+                maxLength={60}
+              />
+            </Col>
+            <Col xs={24} sm={6}>
               <Typography.Text strong>Технический ID</Typography.Text>
               <Input
                 style={{ marginTop: 4 }}

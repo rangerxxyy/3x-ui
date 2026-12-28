@@ -23,6 +23,7 @@ export type AutoBalancerSpec = {
   id: string;
   enabled: boolean;
   remarks: string;
+  serverDescription?: string;
   members: AutoMember[];
   fallbackTag: string;
   probeURL: string;
@@ -35,6 +36,7 @@ export type ExtraProfile = {
   enabled: boolean;
   defaultForNew?: boolean;
   remarks: string;
+  serverDescription?: string;
   position?: string;
   outbounds: Record<string, unknown>[];
   observatory?: Record<string, unknown> | null;
@@ -48,6 +50,8 @@ export type ClientOverride = {
   enabledExtras: string[];
   order: string[];
   customOutbounds: ExtraProfile[];
+  itemDescriptions?: Record<string, string>;
+  itemOverrides?: Record<string, Record<string, unknown>>;
 };
 
 export type EffectiveItem = {
@@ -75,6 +79,7 @@ export type JsonClientSummary = {
 
 export type SubJsonState = {
   version: number;
+  baseDescriptions?: Record<string, string>;
   autoBalancer: AutoBalancerSpec;
   extras: ExtraProfile[];
   clients: Record<string, ClientOverride>;
@@ -91,11 +96,24 @@ export type DashboardData = {
 };
 
 export type ClientPreviewResult = {
+  key?: string;
   remarks: string;
+  serverDescription?: string;
   outboundsCount: number;
   hasBalancer: boolean;
+  hasOverride?: boolean;
   ok: boolean;
   error: string;
+};
+
+export type ClientPreviewItem = {
+  key: string;
+  remarks: string;
+  serverDescription?: string;
+  hasOverride?: boolean;
+  ok: boolean;
+  error: string;
+  config: Record<string, unknown>;
 };
 
 export type ClientPreviewData = {
@@ -104,11 +122,13 @@ export type ClientPreviewData = {
   syntheticBase: boolean;
   count: number;
   results: ClientPreviewResult[];
+  items?: ClientPreviewItem[];
   json: string;
 };
 
 export type ExtractedProfile = {
   remarks: string;
+  serverDescription?: string;
   outbounds: Record<string, unknown>[];
   observatory?: Record<string, unknown> | null;
   burstObservatory?: Record<string, unknown> | null;

@@ -51,27 +51,30 @@
   opacity: 0.5;
 }
 
-.jsub-order-row-left {
+.jsub-order-row-left,
+.jsub-order-main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
+  flex-wrap: wrap;
 }
 
-.jsub-order-row-left .ant-tag {
+.jsub-order-row-left .ant-tag,
+.jsub-order-main .ant-tag {
   margin-inline-end: 0;
   flex-shrink: 0;
 }
 
-.jsub-order-row-title {
+.jsub-order-row-title,
+.jsub-order-title {
   font-weight: 500;
   font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
-  min-width: 80px;
+  max-width: 240px;
 }
 
 .jsub-order-row-sub {
@@ -82,7 +85,8 @@
   white-space: nowrap;
 }
 
-.jsub-order-row-actions {
+.jsub-order-row-actions,
+.jsub-order-actions {
   display: flex;
   align-items: center;
   gap: 6px;

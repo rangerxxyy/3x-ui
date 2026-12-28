@@ -1,12 +1,31 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { EditorView } from '@codemirror/view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import JsonRouting from '@/pages/JsonRouting';
 
-const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+const { post, get, createMock, updateMock, hydrateMock } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  createMock: vi.fn(async () => ({ success: true, obj: {} })),
+  updateMock: vi.fn(async () => ({ success: true, obj: {} })),
+  hydrateMock: vi.fn(async () => ({
+    client: {
+      email: 'MyIphone',
+      enable: true,
+      subId: 'abc123',
+      id: '11111111-1111-4111-8111-111111111111',
+      totalGB: 0,
+      expiryTime: 0,
+      flow: 'xtls-rprx-vision',
+    },
+    inboundIds: [1, 23],
+    externalLinks: [],
+    tunnelAllowedIPs: {},
+  })),
+}));
 vi.mock('@/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils')>()),
   HttpUtil: { post, get },
@@ -24,18 +43,21 @@ vi.mock('@/hooks/useClients', () => ({
         traffic: { up: 1024, down: 2048, total: 0, expiryTime: 0, enable: true },
       },
     ],
-    inbounds: [],
+    inbounds: [
+      { id: 1, tag: 'in-443-tcp', remark: '🇫🇮 Финляндия [TCP]', protocol: 'vless', enable: true },
+      { id: 23, tag: 'n7-in-443-tcp', remark: '🇸🇪 Швеция [TCP]', protocol: 'vless', enable: true },
+    ],
     onlines: ['MyIphone'],
     allGroups: [],
     tgBotEnable: false,
     trafficDiff: 0,
     clientSpeed: {},
-    hydrate: vi.fn(),
-    create: vi.fn(),
-    update: vi.fn(),
+    hydrate: hydrateMock,
+    create: createMock,
+    update: updateMock,
     remove: vi.fn(),
-    attach: vi.fn(),
-    detach: vi.fn(),
+    attach: vi.fn(async () => ({ success: true })),
+    detach: vi.fn(async () => ({ success: true })),
     setExternalLinks: vi.fn(),
     setEnable: vi.fn(),
     resetTraffic: vi.fn(),
@@ -145,13 +167,31 @@ it.each(['light', 'dark', 'ultra'])(
       mode === 'ultra',
     );
 
-    // Open client outbounds modal and save
-    fireEvent.click(screen.getByText('Аутбаунды'));
-    await waitFor(() => expect(screen.getByText('Сохранить клиента')).toBeTruthy());
-    fireEvent.click(screen.getByText('Сохранить клиента'));
+    // Open unified JSON client editor and save
+    fireEvent.click(screen.getByText('Редактор JSON'));
+    await waitFor(() => expect(screen.getByText('Сохранить клиента и JSON')).toBeTruthy());
+    expect(screen.getByText('Основные и лимиты')).toBeTruthy();
+    expect(screen.getByText('JSON-аутбаунды и порядок')).toBeTruthy();
+    expect(screen.getByText('Сырой JSON клиента')).toBeTruthy();
+    fireEvent.click(screen.getByText('Сохранить клиента и JSON'));
     await waitFor(() =>
       expect(post.mock.calls.some((c) => c[1]?.action === 'save_client')).toBe(true),
     );
+
+    // Open standalone Create JSON Client modal and verify JSON outbounds tab is present
+    fireEvent.click(screen.getByText('Создать клиента'));
+    await waitFor(() => expect(screen.getByText('Создать клиента и JSON')).toBeTruthy());
+    fireEvent.click(screen.getByText('Отмена'));
+
+    // Open Catalog tab and verify standalone "Новый аутбаунд" modal has randomized fields
+    fireEvent.click(within(container).getByText(/Аутбаунды и Автовыбор/));
+    await waitFor(() => expect(within(container).getByText('Новый аутбаунд')).toBeTruthy());
+    fireEvent.click(within(container).getByText('Новый аутбаунд'));
+    await waitFor(() => expect(screen.getByText('Новый JSON-аутбаунд')).toBeTruthy());
+    const uuidInput = screen.getByPlaceholderText('UUID') as HTMLInputElement;
+    expect(uuidInput.value.length).toBeGreaterThan(20);
+    const cancelBtns = screen.getAllByText('Отмена');
+    fireEvent.click(cancelBtns[cancelBtns.length - 1]);
 
     // Template tab is ALREADY loaded without clicking any "Load template" button!
     fireEvent.click(screen.getByText('Общий шаблон JSON'));
