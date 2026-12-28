@@ -14,6 +14,7 @@ import {
   Radio,
   Row,
   Segmented,
+  Select,
   Space,
   Spin,
   Statistic,
@@ -628,6 +629,26 @@ export default function JsonRouting() {
     [dash],
   );
 
+  const autoNodeOptions = useMemo(() => {
+    const baseOpts = (dash?.baseInbounds ?? []).map((ib) => ({
+      value: ib.remark,
+      label: `[3x-UI] ${ib.remark}`,
+    }));
+    const extraOpts = (dash?.state.extras ?? [])
+      .filter((e) => !e.balancer)
+      .map((e) => ({
+        value: e.remarks,
+        label: `[Каталог] ${e.remarks}`,
+      }));
+    const opts = [...baseOpts, ...extraOpts];
+    for (const m of autoDraft?.members ?? []) {
+      if (m.match && !opts.some((o) => o.value === m.match)) {
+        opts.push({ value: m.match, label: m.match });
+      }
+    }
+    return opts;
+  }, [dash, autoDraft]);
+
   const clientColumns: TableColumnsType<JsonClientSummary> = [
     {
       title: 'Вкл',
@@ -1157,12 +1178,15 @@ export default function JsonRouting() {
 
                                   {autoDraft.members.map((m, idx) => (
                                     <div key={`${m.tag}-${idx}`} className="jsub-member-row">
-                                      <Input
-                                        prefix="Нода:"
-                                        value={m.match}
-                                        onChange={(e) => {
+                                      <Select
+                                        showSearch
+                                        style={{ width: '100%' }}
+                                        placeholder="Выберите ноду (3x-UI или из каталога)"
+                                        value={m.match || undefined}
+                                        options={autoNodeOptions}
+                                        onChange={(val) => {
                                           const members = [...autoDraft.members];
-                                          members[idx] = { ...m, match: e.target.value };
+                                          members[idx] = { ...m, match: val };
                                           setAutoDraft({ ...autoDraft, members });
                                         }}
                                       />
