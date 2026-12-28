@@ -285,6 +285,7 @@ export default function JsonClientModal({
   const [previewData, setPreviewData] = useState<ClientPreviewData | null>(null);
   const [selectedRawKey, setSelectedRawKey] = useState<string>('__all__');
   const [rawEditorText, setRawEditorText] = useState('');
+  const [rawDirty, setRawDirty] = useState(false);
   const [rawNotice, setRawNotice] = useState<{ type: 'success' | 'error'; text: string }>();
   const [testingRaw, setTestingRaw] = useState(false);
 
@@ -450,6 +451,7 @@ export default function JsonClientModal({
 
   function handleSelectRawKey(key: string) {
     setSelectedRawKey(key);
+    setRawDirty(false);
     setRawNotice(undefined);
     if (key === '__all__') {
       setRawEditorText(previewData?.json || '[]');
@@ -519,6 +521,7 @@ export default function JsonClientModal({
         ...prev,
         [selectedRawKey]: parsed as Record<string, unknown>,
       }));
+      setRawDirty(false);
       setRawNotice({
         type: 'success',
         text: 'Ручной JSON подготовлен для этого конфига. Нажмите «Сохранить клиента», чтобы применить.',
@@ -652,8 +655,31 @@ export default function JsonClientModal({
       return;
     }
 
-    // If user edited a single config override on Tab 3 without clicking "Apply", gently parse it or keep applied overrides
-    const jsonConfig = buildCurrentJsonConfig();
+    // Auto-apply unsaved raw JSON edits on Tab 3 so users never lose changes on Save
+    let finalOverrides = itemOverrides;
+    if (mode === 'edit' && tab === 'raw' && selectedRawKey !== '__all__' && rawDirty) {
+      try {
+        const parsed = JSON.parse(rawEditorText);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          setError('В редакторе «Сырой JSON клиента» ожидается JSON-объект одного конфига.');
+          return;
+        }
+        finalOverrides = {
+          ...itemOverrides,
+          [selectedRawKey]: parsed as Record<string, unknown>,
+        };
+        setItemOverrides(finalOverrides);
+        setRawDirty(false);
+      } catch {
+        setError('Исправьте синтаксическую ошибку в «Сырой JSON клиента» перед сохранением.');
+        return;
+      }
+    }
+
+    const jsonConfig: ClientOverride = {
+      ...buildCurrentJsonConfig(),
+      itemOverrides: finalOverrides,
+    };
 
     const originalBytes = mode === 'edit' ? xuiClient?.totalGB : undefined;
     const totalBytes =
@@ -1157,6 +1183,13 @@ export default function JsonClientModal({
                 ),
                 children: (
                   <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+                    {previewData?.syntheticBase && mode === 'edit' && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        title="У клиента включён лимит HWID — базовые 3x-UI конфиги показаны в упрощённом виде. Редактируйте вручную только доп. или персональные конфиги."
+                      />
+                    )}
                     {rawNotice && (
                       <Alert
                         type={rawNotice.type}
@@ -1226,7 +1259,10 @@ export default function JsonClientModal({
                         ) : (
                           <JsonEditor
                             value={rawEditorText}
-                            onChange={setRawEditorText}
+                            onChange={(v) => {
+                              setRawEditorText(v);
+                              setRawDirty(true);
+                            }}
                             readOnly={selectedRawKey === '__all__'}
                             minHeight="360px"
                             maxHeight="54vh"
